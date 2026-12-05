@@ -22,7 +22,7 @@ module.exports = {
 
   // Optional UDP STUN/TURN helper. Only the server PC ever needs this port open.
   turn: {
-    enabled: env.DISABLE_TURN !== '1',
+    enabled: env.DISABLE_TURN !== '1' && env.RELAY_ONLY !== '1',
     port: int(env.TURN_PORT, 3478),
     // Relay sockets are only used between two relayed clients, i.e. on the server itself.
     minPort: int(env.TURN_MIN_PORT, 49160),
@@ -31,6 +31,10 @@ module.exports = {
 
   // Hostname/IP that clients should use to reach this server (default: whatever the browser used).
   publicHost: env.PUBLIC_HOST || null,
+
+  // For tunnels/reverse proxies that only carry TCP (Cloudflare Tunnel, ngrok...): skip UDP entirely and
+  // stream every viewer through the TCP relay straight away.
+  relayOnly: env.RELAY_ONLY === '1',
 
   // How long a viewer waits for a direct/TURN WebRTC link before switching to the TCP relay.
   iceTimeoutMs: int(env.ICE_TIMEOUT_MS, 8000),

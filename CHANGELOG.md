@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-06
+
+### Added
+- `RELAY_ONLY=1` mode for Cloudflare Tunnel, ngrok and other TCP-only proxies: skips UDP/WebRTC and streams every viewer through the fast TCP relay immediately.
+
+### Fixed
+- The broadcaster's share link always used port 3000; behind a tunnel or proxy it now shares the address the page was opened on.
+
 ## [0.1.0] - 2026-12-05
 
 First release of the rewritten LocalScreenCast.

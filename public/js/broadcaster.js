@@ -50,18 +50,23 @@ function showError(text) {
 }
 
 // ---------------------------------------------------------------- share link
-function shareHost() {
-  const here = location.hostname;
-  const local = here === 'localhost' || here === '127.0.0.1' || here === '[::1]';
-  return local && config.shareHosts.length ? config.shareHosts[0] : location.host.replace(/:\d+$/, '');
+function isLocalHost(h) {
+  return h === 'localhost' || h === '127.0.0.1' || h === '[::1]';
 }
 
 function updateShareLinks() {
   const room = encodeURIComponent(el.room.value.trim());
-  const make = (host) => `https://${host}:${config.port}/viewer.html?room=${room}`;
-  const hosts = [...new Set([shareHost(), ...config.shareHosts])];
-  el.link.textContent = make(hosts[0]);
-  el.altLinks.textContent = hosts.length > 1 ? 'Other addresses: ' + hosts.slice(1).map(make).join('   ') : '';
+  const make = (base) => `${base}/viewer.html?room=${room}`;
+  if (isLocalHost(location.hostname) && config.shareHosts.length) {
+    // Opened on the server PC itself: hand out LAN addresses that other devices can reach.
+    const bases = config.shareHosts.map((h) => `https://${h}:${config.port}`);
+    el.link.textContent = make(bases[0]);
+    el.altLinks.textContent = bases.length > 1 ? 'Other addresses: ' + bases.slice(1).map(make).join('   ') : '';
+  } else {
+    // Opened through a real address (LAN IP, DNS name, tunnel/proxy): share that same origin.
+    el.link.textContent = make(location.origin);
+    el.altLinks.textContent = '';
+  }
 }
 
 el.room.addEventListener('input', () => config && updateShareLinks());

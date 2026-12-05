@@ -58,6 +58,7 @@ async function main() {
     res.set('Cache-Control', 'no-store').json({
       iceServers,
       iceTimeoutMs: config.iceTimeoutMs,
+      relayOnly: config.relayOnly,
       shareHosts: config.publicHost ? [config.publicHost] : ips,
       port: config.port,
       turnPort: turn && !turn.failed ? config.turn.port : null,
@@ -88,6 +89,7 @@ async function main() {
       console.log(`  Broadcaster:  https://${h}:${config.port}/broadcaster.html`);
       console.log(`  Viewer:       https://${h}:${config.port}/viewer.html`);
     }
+    if (config.relayOnly) console.log('\n  RELAY_ONLY: UDP/WebRTC is skipped; everything streams over TCP (for tunnels and proxies).');
     console.log(`\n  Firewall: only THIS PC needs   TCP ${config.port}` + (turn ? `   (+ optional UDP ${config.turn.port})` : ''));
     console.log('  Broadcaster and viewer PCs need no firewall changes at all.');
     console.log(`  Test the ports from ANOTHER PC:  https://${hosts[0]}:${config.port}/check.html`);

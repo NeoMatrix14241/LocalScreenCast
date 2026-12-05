@@ -64,6 +64,29 @@ The server also self-checks at startup that it is really listening (for example 
 using UDP 3478; if so the UDP helper is switched off automatically and the TCP relay carries the stream). A self-check
 cannot see the firewall, because a PC's traffic to itself never goes through it, so use the check page for that.
 
+### Behind a Cloudflare Tunnel or other TCP-only proxy
+
+Tunnels such as Cloudflare Tunnel carry HTTPS and WebSockets but not UDP, so only the TCP relay can work through
+them. Start the server with `RELAY_ONLY=1` (it skips the UDP helper and WebRTC attempts, so viewers stream
+immediately instead of waiting for the UDP timeout), then point the tunnel at port 3000:
+
+```yaml
+# cloudflared config.yml
+ingress:
+  - hostname: cast.example.com
+    service: https://localhost:3000
+    originRequest:
+      noTLSVerify: true      # the server's certificate is self-signed
+  - service: http_status:404
+```
+
+or for a quick test: `cloudflared tunnel --url https://localhost:3000 --no-tls-verify`.
+
+Cloudflare presents its own valid certificate, so browsers show no warning on the public address. Share the
+public address (open the broadcaster page there and copy the link). Anyone with the address and room code can
+watch, so put **Cloudflare Access** (or another login) in front before exposing it, and check Cloudflare's terms
+on streaming video before heavy use. Expect more latency than on a LAN because all video goes through Cloudflare.
+
 ### Certificate warning
 
 Screen capture only works on `https://`. The auto-generated certificate is self-signed, so each
@@ -86,6 +109,7 @@ Viewer PCs must trust the mkcert root CA too, or they will see the same one-time
 | `TURN_PORT` | `3478` | STUN/TURN UDP port |
 | `TURN_MIN_PORT` / `TURN_MAX_PORT` | `49160` / `49259` | Relay sockets (only used on the server PC) |
 | `DISABLE_TURN` | unset | `1` turns off the UDP helper; direct + TCP relay still work |
+| `RELAY_ONLY` | unset | `1` for tunnels/proxies: no UDP, no WebRTC, everything over the TCP relay |
 | `PUBLIC_HOST` | auto | Hostname/IP viewers should use, if the server sits behind NAT or a DNS name |
 | `ICE_TIMEOUT_MS` | `8000` | How long a viewer waits for UDP before switching to the TCP relay |
 | `MAX_VIEWERS` | `20` | Viewers per room |

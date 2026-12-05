@@ -35,6 +35,8 @@ let broadcasterOnline = false;
 let statsTimer = null;
 let lastBytes = null;
 
+const pinnedRelay = () => !!(forcedMode || (config && config.relayOnly));
+
 // ------------------------------------------------------------------- UI
 function showLoading(title, text) {
   el.loadingTitle.textContent = title;
@@ -181,7 +183,7 @@ function waitForBroadcaster() {
 function beginSession() {
   setPill(el.status, 'Negotiating...', 'warn');
   showLoading('Connecting to the broadcaster...', mode === 'relay' ? 'Using the TCP relay.' : 'Trying a direct connection first.');
-  el.direct.hidden = mode !== 'relay' || !!forcedMode;
+  el.direct.hidden = mode !== 'relay' || pinnedRelay();
   if (mode === 'webrtc') armFallback();
 }
 
@@ -248,7 +250,7 @@ function switchToRelay(reason) {
   el.video.srcObject = null;
   setPill(el.status, 'Switching to relay...', 'warn');
   showLoading('Switching to the compatibility relay', 'Direct UDP is blocked on this network, streaming over TCP instead.');
-  el.direct.hidden = !!forcedMode;
+  el.direct.hidden = pinnedRelay();
   sig.send({ t: 'mode', mode: 'relay', wc: wcAllowed });
 }
 
@@ -631,6 +633,7 @@ el.video.addEventListener('dblclick', () => el.full.click());
 loadConfig()
   .then((c) => {
     config = c;
+    if (c.relayOnly) mode = 'relay';
     const initial = params.get('room');
     if (initial) {
       el.roomInput.value = initial;
