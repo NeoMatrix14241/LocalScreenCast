@@ -1,9 +1,7 @@
 node_modules/
-android/
 dist/
+certs/
 *.pem
+*.exe
 .DS_Store
 Thumbs.db
-*.exe
-coturn/var/log/*
-!coturn/var/log/.gitkeep

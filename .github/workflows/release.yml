@@ -1,0 +1,91 @@
+name: Release
+
+# Fully automatic: every push to main runs the tests, and if the version in package.json has no
+# release yet, builds the executables and publishes it as a GitHub Release tagged v<version>.
+# To ship a new version: bump "version" in package.json (and add a CHANGELOG entry), push to main.
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version and check for an existing release
+        id: ver
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if ! echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "Invalid version in package.json: $VERSION"; exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Release v$VERSION already exists, nothing to do."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.ver.outputs.publish == 'true'
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Cache pkg base binaries
+        if: steps.ver.outputs.publish == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.pkg-cache
+          key: pkg-cache-node22-${{ hashFiles('package-lock.json') }}
+
+      - name: Build executables
+        if: steps.ver.outputs.publish == 'true'
+        run: |
+          npm ci
+          V=${{ steps.ver.outputs.version }}
+          mkdir -p release
+          npx pkg . --targets node22-win-x64 --output "release/LocalScreenCast-v$V-win-x64.exe"
+          npx pkg . --targets node22-linux-x64 --output "release/LocalScreenCast-v$V-linux-x64"
+          git archive --format=zip --prefix=LocalScreenCast/ -o "release/LocalScreenCast-v$V-source.zip" HEAD
+          (cd release && sha256sum * > SHA256SUMS.txt)
+
+      - name: Write release notes
+        if: steps.ver.outputs.publish == 'true'
+        run: bash scripts/release-notes.sh "${{ steps.ver.outputs.version }}" > release-notes.md
+
+      - name: Publish release
+        if: steps.ver.outputs.publish == 'true'
+        run: |
+          V=${{ steps.ver.outputs.version }}
+          PRE=""
+          case "$V" in *-*) PRE="--prerelease" ;; esac
+          gh release create "v$V" release/* \
+            --title "LocalScreenCast v$V" \
+            --notes-file release-notes.md \
+            --target "$GITHUB_SHA" $PRE

@@ -1,33 +1,36 @@
 {
   "name": "localscreencast",
   "version": "0.1.0",
-  "description": "PC-to-PC screen mirroring over LAN/WiFi with audio",
-  "main": "server.js",
-  "bin": "index-nodeturn.js",
+  "description": "Browser-based screen + audio sharing for LAN/Wi-Fi. Direct WebRTC when possible, automatic TCP relay fallback, no firewall rules on the sharing/viewing PCs.",
+  "main": "server/index.js",
+  "bin": "server/index.js",
   "type": "commonjs",
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
-    "start": "npm run start:nodeturn",
-    "start:coturn": "concurrently \"node server.js\" \"start /wait coturn\\bin\\turnserver.exe\"",
-    "start:nodeturn": "concurrently \"node server.js\" \"node turn-server.js\"",
-    "dev": "concurrently \"node server.js\" \"node turn-server.js\"",
-    "server": "node server.js",
-    "turn": "node turn-server.js",
-    "build:coturn": "node -e \"const pkg=require('./package.json');pkg.bin='index-coturn.js';require('fs').writeFileSync('./package.json',JSON.stringify(pkg,null,2))\" && pkg . --targets node18-win-x64 --output dist/LocalScreenCast-Server-Coturn/LocalScreenCast.exe && node -e \"const pkg=require('./package.json');pkg.bin='index-nodeturn.js';require('fs').writeFileSync('./package.json',JSON.stringify(pkg,null,2))\" && npm run postbuild:coturn",
-    "build:nodeturn": "pkg . --targets node18-win-x64 --output dist/LocalScreenCast-Server-NodeTurn/LocalScreenCast.exe && npm run postbuild:nodeturn",
-    "postbuild:coturn": "cpx \"public/**/*\" dist/LocalScreenCast-Server-Coturn/public && cpx \"LICENSE\" dist/LocalScreenCast-Server-Coturn && cpx \"README.md\" dist/LocalScreenCast-Server-Coturn && cpx \"certgen/**/*\" dist/LocalScreenCast-Server-Coturn/certgen && cpx \"coturn/**/*\" dist/LocalScreenCast-Server-Coturn/coturn",
-    "postbuild:nodeturn": "cpx \"public/**/*\" dist/LocalScreenCast-Server-NodeTurn/public && cpx \"LICENSE\" dist/LocalScreenCast-Server-NodeTurn && cpx \"README.md\" dist/LocalScreenCast-Server-NodeTurn && cpx \"certgen/**/*\" dist/LocalScreenCast-Server-NodeTurn/certgen"
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node test/protocol.test.js",
+    "build": "pkg . --targets node22-win-x64 --output dist/LocalScreenCast.exe",
+    "build:linux": "pkg . --targets node22-linux-x64 --output dist/LocalScreenCast-linux"
+  },
+  "pkg": {
+    "assets": [
+      "public/**/*"
+    ],
+    "scripts": [
+      "server/**/*.js"
+    ]
   },
   "dependencies": {
-    "cors": "^2.8.5",
     "express": "^4.22.1",
     "node-turn": "^0.0.6",
-    "werift": "^0.22.2",
+    "selfsigned": "^5.5.0",
     "ws": "^8.19.0"
   },
+  "license": "MIT",
   "devDependencies": {
-    "concurrently": "^9.2.1",
-    "cpx": "^1.5.0",
-    "pkg": "^5.8.1"
-  },
-  "license": "MIT"
+    "@yao-pkg/pkg": "^6.26.2"
+  }
 }

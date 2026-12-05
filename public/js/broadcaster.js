@@ -1,419 +1,637 @@
-const roomIdInput = document.getElementById('roomId');
-const startBtn = document.getElementById('startBtn');
-const stopBtn = document.getElementById('stopBtn');
-const status = document.getElementById('status');
-const statusText = document.getElementById('statusText');
-const shareLink = document.getElementById('shareLink');
-const viewersList = document.getElementById('viewersList');
-const viewersContainer = document.getElementById('viewersContainer');
-const localPreview = document.getElementById('localPreview');
-const previewPlaceholder = document.getElementById('previewPlaceholder');
+import { $, Signaling, loadConfig, describePath, copyText, setPill, formatMbps, PATH, forcedIce, WC_FRAME } from './common.js';
 
-let ws;
-let peerConnections = new Map();
-let roomId;
-let mediaStream;
-let isStreaming = false;
+const el = {
+  status: $('status'),
+  room: $('roomId'),
+  start: $('startBtn'),
+  stop: $('stopBtn'),
+  quality: $('quality'),
+  preview: $('preview'),
+  placeholder: $('previewPlaceholder'),
+  link: $('shareLink'),
+  copy: $('copyBtn'),
+  altLinks: $('altLinks'),
+  viewers: $('viewers'),
+  viewersEmpty: $('viewersEmpty'),
+  error: $('error'),
+};
 
-// Generate room ID if empty
-if (!roomIdInput.value) {
-    roomIdInput.value = 'room-' + Math.random().toString(36).substr(2, 9);
+// Quality presets: bitrate caps for WebRTC, and a lower cap for the TCP relay.
+const PRESETS = {
+  balanced: { label: 'Balanced', video: 8_000_000, fps: 30, hint: 'detail', relay: 5_000_000 },
+  smooth: { label: 'Smooth motion', video: 12_000_000, fps: 60, hint: 'motion', relay: 6_000_000 },
+  low: { label: 'Low bandwidth', video: 2_500_000, fps: 20, hint: 'detail', relay: 2_000_000 },
+};
+
+const sig = new Signaling();
+const viewers = new Map(); // viewerId -> viewer state
+let config = null;
+let stream = null;
+let live = false;
+const secret = sessionStorage.getItem('lsc-secret') || crypto.randomUUID();
+sessionStorage.setItem('lsc-secret', secret);
+
+el.room.value = sessionStorage.getItem('lsc-room') || randomRoom();
+for (const [key, p] of Object.entries(PRESETS)) {
+  el.quality.append(new Option(p.label, key));
 }
 
-function updateStatus(message, type) {
-    statusText.textContent = message;
-    status.className = `status ${type}`;
+function randomRoom() {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(6));
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
 }
 
-function connectWebSocket() {
-    return new Promise((resolve, reject) => {
-        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const wsUrl = `${protocol}//${window.location.host}`;
+const preset = () => PRESETS[el.quality.value] || PRESETS.balanced;
 
-        ws = new WebSocket(wsUrl);
+function showError(text) {
+  el.error.textContent = text || '';
+  el.error.hidden = !text;
+}
 
-        ws.onopen = () => {
-            console.log('WebSocket connected');
-            updateStatus('Connected to server', 'connected');
-            resolve();
-        };
+// ---------------------------------------------------------------- share link
+function shareHost() {
+  const here = location.hostname;
+  const local = here === 'localhost' || here === '127.0.0.1' || here === '[::1]';
+  return local && config.shareHosts.length ? config.shareHosts[0] : location.host.replace(/:\d+$/, '');
+}
 
-        ws.onmessage = (event) => {
-            const data = JSON.parse(event.data);
-            handleSignalingMessage(data);
-        };
+function updateShareLinks() {
+  const room = encodeURIComponent(el.room.value.trim());
+  const make = (host) => `https://${host}:${config.port}/viewer.html?room=${room}`;
+  const hosts = [...new Set([shareHost(), ...config.shareHosts])];
+  el.link.textContent = make(hosts[0]);
+  el.altLinks.textContent = hosts.length > 1 ? 'Other addresses: ' + hosts.slice(1).map(make).join('   ') : '';
+}
 
-        ws.onerror = (error) => {
-            console.error('WebSocket error:', error);
-            updateStatus('Connection error', 'disconnected');
-            reject(error);
-        };
+el.room.addEventListener('input', () => config && updateShareLinks());
+el.copy.addEventListener('click', async () => {
+  const ok = await copyText(el.link.textContent);
+  el.copy.textContent = ok ? 'Copied' : 'Copy failed';
+  setTimeout(() => (el.copy.textContent = 'Copy link'), 1500);
+});
 
-        ws.onclose = () => {
-            console.log('WebSocket closed');
-            updateStatus('Disconnected from server', 'disconnected');
-        };
-    });
+// ----------------------------------------------------------------- capture
+async function capture() {
+  const p = preset();
+  const video = { frameRate: { ideal: p.fps, max: 60 } };
+  const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  const options = { video, audio, selfBrowserSurface: 'exclude', surfaceSwitching: 'include', systemAudio: 'include' };
+  try {
+    return await navigator.mediaDevices.getDisplayMedia(options);
+  } catch (err) {
+    if (err.name === 'NotAllowedError' || err.name === 'AbortError') throw err;
+    return navigator.mediaDevices.getDisplayMedia({ video }); // some browsers reject audio constraints
+  }
 }
 
 async function startBroadcasting() {
-    try {
-        roomId = roomIdInput.value.trim();
-        if (!roomId) {
-            alert('Please enter a Room ID');
-            return;
-        }
+  showError('');
+  const room = el.room.value.trim();
+  if (!/^[A-Za-z0-9_-]{3,64}$/.test(room)) return showError('Room ID must be 3-64 letters, digits, - or _.');
+  if (!window.isSecureContext) return showError('Screen capture needs HTTPS. Open the https:// address of this server.');
 
-        console.log('🎬 Starting broadcast for room:', roomId);
-        updateStatus('Requesting screen & audio...', 'connecting');
+  try {
+    stream = await capture();
+  } catch (err) {
+    return showError(err.name === 'NotAllowedError' ? 'Screen sharing was cancelled.' : `Could not capture: ${err.message}`);
+  }
 
-        // Capture screen with audio
-        console.log('📷 Requesting display media...');
+  const track = stream.getVideoTracks()[0];
+  track.contentHint = preset().hint;
+  track.addEventListener('ended', stopBroadcasting);
+  el.preview.srcObject = stream;
+  el.preview.hidden = false;
+  el.placeholder.hidden = true;
 
-        // Try with audio first, fall back to video only
-        try {
-            mediaStream = await navigator.mediaDevices.getDisplayMedia({
-                video: {
-                    cursor: 'always',
-                    width: { ideal: 3840 },  // 4K resolution
-                    height: { ideal: 1080 },
-                    frameRate: { ideal: 30 }  // 60 FPS for smooth motion
-                },
-                audio: {
-                    echoCancellation: false,      // Preserve full audio quality
-                    noiseSuppression: false,
-                    autoGainControl: false,
-                    sampleRate: { ideal: 48000 }  // High sample rate
-                }
-            });
-        } catch (error) {
-            // If audio fails with these constraints, try video only
-            console.warn('⚠️  Audio capture failed, trying video only:', error.message);
-            mediaStream = await navigator.mediaDevices.getDisplayMedia({
-                video: {
-                    cursor: 'always',
-                    width: { ideal: 3840 },
-                    height: { ideal: 2160 },
-                    frameRate: { ideal: 60 }
-                }
-            });
-        }
+  sessionStorage.setItem('lsc-room', room);
+  updateShareLinks();
+  live = true;
+  el.start.disabled = true;
+  el.stop.disabled = false;
+  el.room.disabled = true;
+  el.quality.disabled = true;
+  setPill(el.status, 'Connecting...', 'warn');
 
-        console.log('✓ Display media captured');
-        console.log('  Tracks:', mediaStream.getTracks().map(t => `${t.kind}(${t.enabled})`).join(', '));
+  if (sig.ready) joinRoom();
+  else sig.connect();
+}
 
-        // Show local preview
-        console.log('📹 Attaching to local preview...');
-        localPreview.srcObject = mediaStream;
-        localPreview.style.display = 'block';
-        previewPlaceholder.style.display = 'none';
-        console.log('✓ Local preview visible');
-
-        // Connect WebSocket if not already connected
-        if (!ws || ws.readyState !== WebSocket.OPEN) {
-            console.log('📡 Connecting WebSocket...');
-            await connectWebSocket();
-        }
-
-        // Join room as broadcaster
-        const clientId = 'broadcaster-' + Date.now();
-        console.log('🚀 Joining room as broadcaster:', clientId);
-        ws.send(JSON.stringify({
-            type: 'join',
-            roomId: roomId,
-            role: 'broadcaster',
-            clientId: clientId
-        }));
-
-        isStreaming = true;
-        updateStatus('Broadcasting started', 'streaming');
-        startBtn.disabled = true;
-        stopBtn.disabled = false;
-        roomIdInput.disabled = true;
-
-        // Update share link
-        const viewerUrl = `${window.location.origin}/viewer.html?room=${encodeURIComponent(roomId)}`;
-        shareLink.textContent = viewerUrl;
-        console.log('📤 Share URL:', viewerUrl);
-
-        // Handle stream end
-        mediaStream.getTracks().forEach(track => {
-            track.onended = () => {
-                console.log('⚠️  Stream track ended:', track.kind);
-                stopBroadcasting();
-            };
-        });
-
-    } catch (error) {
-        console.error('❌ Broadcast error:', error);
-        console.error('   Name:', error.name);
-        console.error('   Message:', error.message);
-
-        if (error.name === 'NotAllowedError') {
-            updateStatus('Permission denied - screen capture cancelled', 'disconnected');
-            console.log('User cancelled screen capture');
-        } else if (error.name === 'NotFoundError') {
-            updateStatus('No display found to capture', 'disconnected');
-        } else if (error.name === 'NotSupportedError') {
-            updateStatus('Screen capture not supported in this browser', 'disconnected');
-        } else {
-            updateStatus('Error: ' + error.message, 'disconnected');
-        }
-    }
+function joinRoom() {
+  sig.send({ t: 'join', room: el.room.value.trim(), role: 'broadcaster', secret });
 }
 
 function stopBroadcasting() {
-    isStreaming = false;
-
-    // Stop all tracks
-    if (mediaStream) {
-        mediaStream.getTracks().forEach(track => track.stop());
-        mediaStream = null;
-    }
-
-    // Hide local preview
-    localPreview.srcObject = null;
-    localPreview.style.display = 'none';
-    previewPlaceholder.style.display = 'flex';
-
-    // Close peer connections
-    peerConnections.forEach(pc => {
-        pc.close();
-    });
-    peerConnections.clear();
-
-    updateStatus('Broadcasting stopped', 'disconnected');
-    startBtn.disabled = false;
-    stopBtn.disabled = true;
-    roomIdInput.disabled = false;
-    viewersList.style.display = 'none';
-    viewersContainer.innerHTML = '';
+  live = false;
+  for (const v of viewers.values()) closeViewer(v);
+  viewers.clear();
+  renderViewers();
+  sig.close();
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream = null;
+  el.preview.srcObject = null;
+  el.preview.hidden = true;
+  el.placeholder.hidden = false;
+  el.start.disabled = false;
+  el.stop.disabled = true;
+  el.room.disabled = false;
+  el.quality.disabled = false;
+  setPill(el.status, 'Not broadcasting', 'off');
 }
 
-function handleSignalingMessage(data) {
-    if (data.type === 'joined') {
-        console.log('Joined as broadcaster');
-    } else if (data.type === 'viewer-connected') {
-        console.log('Viewer connected:', data.viewerId);
-        createPeerConnection(data.viewerId);
-        updateViewersList();
-    } else if (data.type === 'viewer-disconnected') {
-        console.log('Viewer disconnected');
-        if (peerConnections.has(data.viewerId)) {
-            peerConnections.get(data.viewerId).close();
-            peerConnections.delete(data.viewerId);
-        }
-        updateViewersList();
-    } else if (data.type === 'answer') {
-        console.log('📥 Received ANSWER from viewer:', data.viewerId);
-        const pc = peerConnections.get(data.viewerId);
-        if (pc) {
-            console.log('⚙️  Setting remote description (answer)...');
-            pc.setRemoteDescription(new RTCSessionDescription(data.answer)).then(() => {
-                console.log('✓ Remote description set successfully');
-            }).catch(e => {
-                console.error('❌ Error setting remote description:', e);
-            });
-        } else {
-            console.error('❌ No peer connection found for viewer:', data.viewerId);
-        }
-    } else if (data.type === 'ice-candidate') {
-        const pc = peerConnections.get(data.viewerId);
-        if (pc && data.candidate) {
-            pc.addIceCandidate(new RTCIceCandidate(data.candidate)).catch(e => console.error('Error adding ICE candidate:', e));
-        }
-    }
+el.start.addEventListener('click', startBroadcasting);
+el.stop.addEventListener('click', stopBroadcasting);
+
+// --------------------------------------------------------------- signaling
+sig.addEventListener('open', () => live && joinRoom());
+sig.addEventListener('down', () => live && setPill(el.status, 'Reconnecting to server...', 'warn'));
+
+sig.addEventListener('message', (ev) => {
+  const msg = ev.detail;
+  switch (msg.t) {
+    case 'joined':
+      setPill(el.status, 'Broadcasting', 'good');
+      break;
+    case 'error':
+      if (msg.code === 'room-busy' || msg.code === 'bad-room') {
+        showError(msg.message);
+        stopBroadcasting();
+      }
+      break;
+    case 'viewer-joined':
+    case 'viewer-mode':
+      onViewerMode(msg);
+      break;
+    case 'viewer-left':
+      removeViewer(msg.viewerId);
+      break;
+    case 'signal':
+      onSignal(msg.from, msg.data);
+      break;
+    case 'need-key':
+      if (fast) fast.forceKey = true;
+      break;
+    default:
+  }
+});
+
+// ---------------------------------------------------------------- viewers
+function ensureViewer(msg) {
+  let v = viewers.get(msg.viewerId);
+  if (!v) {
+    v = { id: msg.viewerId, num: msg.num, mode: msg.mode, epoch: msg.epoch, wc: !!msg.wc, fast: false, pc: null, recorder: null, queue: Promise.resolve(), path: null, bitrate: 0, last: null };
+    viewers.set(v.id, v);
+  }
+  return v;
 }
 
-async function createPeerConnection(viewerId) {
-    try {
-        console.log('🔌 Creating peer connection for viewer:', viewerId);
-
-        // TURN server IP (same machine or another on LAN)
-        const TURN_SERVER_IP = window.location.hostname;
-
-        const pc = new RTCPeerConnection({
-            iceServers: [
-                {
-                    urls: `turn:${TURN_SERVER_IP}:3478`,
-                    username: 'username',
-                    credential: 'password123'
-                }
-            ],
-            iceTransportPolicy: "all"
-        });
-
-        peerConnections.set(viewerId, pc);
-
-        // Add media tracks
-        if (mediaStream) {
-            console.log('📹 Adding tracks to peer connection:');
-            const tracks = mediaStream.getTracks();
-            console.log(`   Total tracks: ${tracks.length}`);
-
-            tracks.forEach((track, idx) => {
-                console.log(`   ✓ Track ${idx}: ${track.kind} (${track.enabled ? 'enabled' : 'disabled'}) - readyState: ${track.readyState}`);
-
-                // Monitor video track specifically
-                if (track.kind === 'video') {
-                    console.log(`      Video track settings:`, track.getSettings());
-
-                    // Keep video track unmuted at all times
-                    track.onmute = () => {
-                        console.warn('⚠️  Video track muted, re-enabling...');
-                        track.enabled = true;  // Force it back on
-                    };
-                    track.onunmute = () => console.log('✓ Video track unmuted');
-                    track.onended = () => console.error('❌ VIDEO TRACK ENDED!');
-
-                    // Ensure track stays enabled
-                    setInterval(() => {
-                        if (!track.enabled) {
-                            console.warn('⚠️  Video track disabled, re-enabling...');
-                            track.enabled = true;
-                        }
-                        if (track.readyState !== 'live') {
-                            console.error(`⚠️  Video track state: ${track.readyState}`);
-                        }
-                    }, 1000);
-                }
-
-                try {
-                    // Use addTrack with the stream - this is the correct way for display media
-                    const sender = pc.addTrack(track, mediaStream);
-                    console.log(`     ✅ Sender added: ${sender.track.id}`);
-                } catch (e) {
-                    console.error(`   Error adding track:`, e.message);
-                }
-            });
-            console.log('✓ All tracks added successfully');
-        } else {
-            console.error('❌ No media stream available!');
-        }
-
-        // Handle ICE candidates
-        pc.onicecandidate = (event) => {
-            if (event.candidate) {
-                console.log('📤 Broadcaster sending ICE candidate');
-                ws.send(JSON.stringify({
-                    type: 'ice-candidate',
-                    roomId: roomId,
-                    to: 'viewer',
-                    viewerId: viewerId,
-                    candidate: event.candidate
-                }));
-            }
-        };
-
-        // Create and send offer
-        console.log('📋 Creating offer...');
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        console.log('✓ Offer created and set as local description');
-
-        // Set high bitrate for maximum quality
-        const senders = pc.getSenders();
-        for (const sender of senders) {
-            if (sender.track) {
-                const params = sender.getParameters();
-                if (!params.encodings) {
-                    params.encodings = [{}];
-                }
-                if (sender.track.kind === 'video') {
-                    params.encodings[0].maxBitrate = 100000000; // 5 Mbps for video
-                    console.log('📹 Video bitrate set to 5 Mbps');
-                } else if (sender.track.kind === 'audio') {
-                    params.encodings[0].maxBitrate = 320000; // 320 kbps for audio
-                    console.log('🔊 Audio bitrate set to 320 kbps');
-                }
-                await sender.setParameters(params);
-            }
-        }
-
-        console.log('📤 Sending offer to viewer...');
-        ws.send(JSON.stringify({
-            type: 'offer',
-            roomId: roomId,
-            to: 'viewer',
-            viewerId: viewerId,
-            offer: offer
-        }));
-        console.log('✓ Offer sent');
-
-        pc.onconnectionstatechange = () => {
-            console.log('🔗 Broadcaster peer connection state:', pc.connectionState);
-            if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected' || pc.connectionState === 'closed') {
-                console.log('Removing viewer from connections');
-                peerConnections.delete(viewerId);
-                updateViewersList();
-            }
-        };
-
-        pc.oniceconnectionstatechange = () => {
-            console.log('🧊 Broadcaster ICE connection state:', pc.iceConnectionState);
-        };
-
-        // Monitor WebRTC stats to see if data is flowing
-        let statsInterval = setInterval(async () => {
-            if (!pc) {
-                clearInterval(statsInterval);
-                return;
-            }
-            console.log(`[STATS] Connection state: ${pc.connectionState}, ICE state: ${pc.iceConnectionState}`);
-
-            if (pc && (pc.connectionState === 'connected' || pc.connectionState === 'connecting')) {
-                try {
-                    const stats = await pc.getStats();
-                    stats.forEach(report => {
-                        if (report.type === 'outbound-rtp') {
-                            if (report.kind === 'video') {
-                                console.log(`📊 Video sent: ${report.bytesSent} bytes, ${report.framesEncoded} frames`);
-                            }
-                            if (report.kind === 'audio') {
-                                console.log(`📊 Audio sent: ${report.bytesSent} bytes`);
-                            }
-                        }
-                        if (report.type === 'inbound-rtp') {
-                            if (report.kind === 'video') {
-                                console.log(`📊 Video received: ${report.bytesReceived} bytes`);
-                            }
-                        }
-                    });
-                } catch (e) {
-                    console.error('Error getting stats:', e.message);
-                }
-            }
-        }, 2000);
-
-    } catch (error) {
-        console.error('Error creating peer connection:', error);
-    }
+function onViewerMode(msg) {
+  if (!live || !stream) return;
+  const v = ensureViewer(msg);
+  v.mode = msg.mode;
+  v.epoch = msg.epoch;
+  v.wc = !!msg.wc;
+  v.path = null;
+  if (v.mode === 'relay') startRelay(v);
+  else startWebRtc(v);
+  renderViewers();
 }
 
-function updateViewersList() {
-    if (peerConnections.size > 0) {
-        viewersList.style.display = 'block';
-        viewersContainer.innerHTML = '';
-        peerConnections.forEach((pc, viewerId) => {
-            const state = pc.connectionState;
-            let stateColor = '#ffc107';
-            if (state === 'connected') stateColor = '#28a745';
+function removeViewer(id) {
+  const v = viewers.get(id);
+  if (!v) return;
+  closeViewer(v);
+  viewers.delete(id);
+  renderViewers();
+}
 
-            const item = document.createElement('div');
-            item.className = 'viewer-item';
-            item.innerHTML = `
-                        ${viewerId}
-                        <span class="badge" style="background: ${stateColor}">${state}</span>
-                    `;
-            viewersContainer.appendChild(item);
-        });
+function closeViewer(v) {
+  stopRelay(v);
+  leaveFast(v);
+  if (v.pc) {
+    v.pc.onconnectionstatechange = null;
+    v.pc.close();
+    v.pc = null;
+  }
+}
+
+// ----------------------------------------------------------------- WebRTC
+async function startWebRtc(v) {
+  closeViewer(v);
+  const pc = new RTCPeerConnection({ iceServers: config.iceServers, iceTransportPolicy: forcedIce });
+  v.pc = pc;
+  v.pendingCandidates = [];
+
+  for (const track of stream.getTracks()) pc.addTrack(track, stream);
+
+  pc.onicecandidate = (e) => {
+    if (e.candidate) sig.send({ t: 'signal', to: v.id, data: { candidate: e.candidate } });
+  };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'connected') applyEncoding(pc);
+    renderViewers();
+  };
+
+  try {
+    await pc.setLocalDescription(await pc.createOffer());
+    await applyEncoding(pc);
+    sig.send({ t: 'signal', to: v.id, data: { description: pc.localDescription } });
+  } catch (err) {
+    console.error('offer failed', err);
+  }
+}
+
+async function applyEncoding(pc) {
+  const p = preset();
+  for (const sender of pc.getSenders()) {
+    if (!sender.track) continue;
+    const params = sender.getParameters();
+    if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+    if (sender.track.kind === 'video') {
+      params.encodings[0].maxBitrate = p.video;
+      params.encodings[0].maxFramerate = p.fps;
+      params.degradationPreference = p.hint === 'motion' ? 'maintain-framerate' : 'maintain-resolution';
     } else {
-        viewersList.style.display = 'none';
+      params.encodings[0].maxBitrate = 128_000;
     }
+    try {
+      await sender.setParameters(params);
+    } catch {
+      /* not supported everywhere; defaults are fine */
+    }
+  }
 }
 
-startBtn.addEventListener('click', startBroadcasting);
-stopBtn.addEventListener('click', stopBroadcasting);
+async function onSignal(viewerId, data) {
+  const v = viewers.get(viewerId);
+  if (!v || !v.pc) return;
+  try {
+    if (data.description) {
+      await v.pc.setRemoteDescription(data.description);
+      for (const c of v.pendingCandidates.splice(0)) await v.pc.addIceCandidate(c);
+    } else if (data.candidate) {
+      if (v.pc.remoteDescription) await v.pc.addIceCandidate(data.candidate);
+      else v.pendingCandidates.push(data.candidate);
+    }
+  } catch (err) {
+    console.warn('signal error', err);
+  }
+}
 
-// Generate random room ID on load
-roomIdInput.value = 'room-' + Math.random().toString(36).substr(2, 9);
+// ------------------------------------------------------- TCP relay (fallback)
+// Two flavours share the WebSocket:
+//  - fast (WebCodecs): ONE shared low-latency encoder for all relay viewers, frames are sent
+//    individually, and when the link is congested frames are dropped and bitrate is lowered
+//    (what RustDesk does). Needs Chrome/Edge on the broadcasting side.
+//  - compatibility (MediaRecorder): one recorder per viewer, a continuous WebM stream.
+function startRelay(v) {
+  closeViewer(v);
+  if (v.wc && fastSupported) startFast(v);
+  else startRecorder(v);
+}
+
+const fastSupported =
+  typeof VideoEncoder === 'function' && typeof AudioEncoder === 'function' && typeof MediaStreamTrackProcessor === 'function';
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- fast relay (WebCodecs)
+const fastViewers = new Set();
+let fast = null;
+const UPSTREAM_BACKLOG = 768 * 1024; // bytes queued on the broadcaster's own WebSocket before frames are dropped
+const MIN_BITRATE = 400_000;
+
+async function startFast(v) {
+  try {
+    await ensureFast();
+  } catch (err) {
+    console.warn('Fast relay unavailable, using compatibility relay:', err);
+    v.wc = false;
+    if (viewers.get(v.id) === v) startRecorder(v);
+    return;
+  }
+  if (viewers.get(v.id) !== v || v.mode !== 'relay') return;
+  v.fast = true;
+  sig.send({ t: 'relay-meta', viewerId: v.id, epoch: v.epoch, meta: { kind: 'wc', codec: fast.codec, audio: fast.audio } });
+  fastViewers.add(v);
+  fast.forceKey = true;
+  renderViewers();
+}
+
+function leaveFast(v) {
+  fastViewers.delete(v);
+  v.fast = false;
+  if (!fastViewers.size && fast) {
+    fast.stop();
+    fast = null;
+  }
+}
+
+function ensureFast() {
+  if (!fast) {
+    fast = createFast();
+    const mine = fast;
+    mine.ready.catch(() => {
+      if (fast === mine) fast = null;
+    });
+  }
+  return fast.ready;
+}
+
+function createFast() {
+  const p = preset();
+  const st = {
+    stopped: false,
+    video: null,
+    audioEnc: null,
+    audio: null,
+    codec: '',
+    cfg: null,
+    size: [0, 0],
+    forceKey: true,
+    lastKeyAt: 0,
+    lastEncodeAt: 0,
+    dropped: 0,
+    calm: 0,
+    cap: p.video,
+    bitrate: Math.min(p.video, 3_000_000),
+    fpsCap: p.fps,
+    readers: [],
+    timer: null,
+    stop() {
+      st.stopped = true;
+      clearInterval(st.timer);
+      for (const r of st.readers) r.cancel().catch(() => {});
+      try {
+        st.video && st.video.state !== 'closed' && st.video.close();
+        st.audioEnc && st.audioEnc.state !== 'closed' && st.audioEnc.close();
+      } catch {
+        /* already closed */
+      }
+    },
+  };
+
+  const fpsFor = (bitrate) => (bitrate < 1_200_000 ? 15 : bitrate < 2_500_000 ? 24 : p.fps);
+
+  const sendToViewers = (data, flags, tsUs) => {
+    const ms = Math.floor(tsUs / 1000) >>> 0;
+    for (const v of fastViewers) {
+      const frame = new Uint8Array(WC_FRAME.header + 4 + data.length);
+      const dv = new DataView(frame.buffer);
+      dv.setUint32(0, v.num);
+      frame[4] = v.epoch;
+      frame[5] = flags;
+      dv.setUint32(6, ms);
+      frame.set(data, WC_FRAME.header + 4);
+      sig.sendBinary(frame);
+    }
+  };
+
+  const onVideoChunk = (chunk) => {
+    const data = new Uint8Array(chunk.byteLength);
+    chunk.copyTo(data);
+    sendToViewers(data, (chunk.type === 'key' ? WC_FRAME.key : 0) | WC_FRAME.video, chunk.timestamp);
+  };
+  const onAudioChunk = (chunk) => {
+    const data = new Uint8Array(chunk.byteLength);
+    chunk.copyTo(data);
+    sendToViewers(data, WC_FRAME.audio | WC_FRAME.key, chunk.timestamp);
+  };
+
+  const handleFrame = (frame) => {
+    if (st.stopped || st.video.state !== 'configured') return frame.close();
+    const now = performance.now();
+    if (now - st.lastEncodeAt < 1000 / st.fpsCap - 3) return frame.close(); // frame-rate cap
+    // Congestion: drop the raw frame BEFORE encoding, so the encoder's reference chain stays valid.
+    if (sig.buffered > UPSTREAM_BACKLOG || st.video.encodeQueueSize > 3) {
+      st.dropped++;
+      return frame.close();
+    }
+    const w = frame.displayWidth;
+    const h = frame.displayHeight;
+    let key = st.forceKey || now - st.lastKeyAt > 10_000;
+    if (w !== st.size[0] || h !== st.size[1]) {
+      st.size = [w, h];
+      st.cfg = { ...st.cfg, width: w, height: h };
+      st.video.configure(st.cfg);
+      key = true;
+    }
+    st.video.encode(frame, { keyFrame: key });
+    frame.close();
+    if (key) {
+      st.forceKey = false;
+      st.lastKeyAt = now;
+    }
+    st.lastEncodeAt = now;
+  };
+
+  st.ready = (async () => {
+    const vtrack = stream.getVideoTracks()[0];
+    if (!vtrack) throw new Error('no video track');
+    const vreader = new MediaStreamTrackProcessor({ track: vtrack, maxBufferSize: 1 }).readable.getReader();
+    st.readers.push(vreader);
+    const first = await vreader.read();
+    if (first.done) throw new Error('capture ended');
+
+    const w = first.value.displayWidth;
+    const h = first.value.displayHeight;
+    st.size = [w, h];
+    let chosen = null;
+    for (const codec of ['vp8', 'vp09.00.10.08', 'avc1.42E01F']) {
+      const cfg = { codec, width: w, height: h, bitrate: st.bitrate, framerate: st.fpsCap, latencyMode: 'realtime', bitrateMode: 'variable' };
+      if (codec.startsWith('avc1')) cfg.avc = { format: 'annexb' };
+      const res = await VideoEncoder.isConfigSupported(cfg).catch(() => ({ supported: false }));
+      if (res.supported) {
+        chosen = cfg;
+        break;
+      }
+    }
+    if (!chosen) {
+      first.value.close();
+      throw new Error('no supported video encoder');
+    }
+    st.cfg = chosen;
+    st.codec = chosen.codec;
+    st.video = new VideoEncoder({ output: onVideoChunk, error: (e) => console.error('video encoder error', e) });
+    st.video.configure(chosen);
+
+    // Audio (optional): wait briefly for the first block to learn rate and channels.
+    const atrack = stream.getAudioTracks()[0];
+    let audioReader = null;
+    let firstAudio = null;
+    if (atrack) {
+      audioReader = new MediaStreamTrackProcessor({ track: atrack, maxBufferSize: 30 }).readable.getReader();
+      st.readers.push(audioReader);
+      const got = await Promise.race([audioReader.read(), wait(1500).then(() => null)]);
+      if (got && !got.done) firstAudio = got.value;
+    }
+    if (firstAudio) {
+      const acfg = { codec: 'opus', sampleRate: firstAudio.sampleRate, numberOfChannels: firstAudio.numberOfChannels, bitrate: 96_000 };
+      const sup = await AudioEncoder.isConfigSupported(acfg).catch(() => ({ supported: false }));
+      if (sup.supported) {
+        st.audioEnc = new AudioEncoder({ output: onAudioChunk, error: (e) => console.error('audio encoder error', e) });
+        st.audioEnc.configure(acfg);
+        st.audio = { sampleRate: acfg.sampleRate, channels: acfg.numberOfChannels };
+        st.audioEnc.encode(firstAudio);
+      }
+      firstAudio.close();
+      if (st.audioEnc) {
+        (async () => {
+          for (;;) {
+            const r = await audioReader.read().catch(() => ({ done: true }));
+            if (r.done || st.stopped) break;
+            if (st.audioEnc.state === 'configured' && st.audioEnc.encodeQueueSize < 20) st.audioEnc.encode(r.value);
+            r.value.close();
+          }
+        })();
+      }
+    }
+
+    handleFrame(first.value);
+    (async () => {
+      for (;;) {
+        const r = await vreader.read().catch(() => ({ done: true }));
+        if (r.done || st.stopped) break;
+        handleFrame(r.value);
+      }
+    })();
+
+    // Adapt to the link once a second: congested -> lower bitrate/fps, calm -> creep back up.
+    st.timer = setInterval(() => {
+      const congested = st.dropped > 0 || sig.buffered > 256 * 1024;
+      st.dropped = 0;
+      let target = st.bitrate;
+      if (congested) {
+        target = Math.max(MIN_BITRATE, st.bitrate * 0.7);
+        st.calm = 0;
+      } else if (++st.calm >= 3) {
+        target = Math.min(st.cap, st.bitrate * 1.2);
+        st.calm = 0;
+      }
+      if (Math.abs(target - st.bitrate) / st.bitrate > 0.08 && st.video.state === 'configured') {
+        st.bitrate = target;
+        st.fpsCap = fpsFor(target);
+        st.cfg = { ...st.cfg, bitrate: Math.round(target), framerate: st.fpsCap };
+        st.video.configure(st.cfg);
+        st.forceKey = true;
+      }
+    }, 1000);
+  })();
+
+  return st;
+}
+
+// ---- compatibility relay (MediaRecorder)
+function pickMime(hasAudio) {
+  // The codec list must match the tracks actually recorded, or the viewer's MSE rejects it.
+  const candidates = hasAudio
+    ? ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/mp4;codecs=avc1.42E01F,mp4a.40.2']
+    : ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/mp4;codecs=avc1.42E01F'];
+  return candidates.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
+}
+
+// One MediaRecorder per viewer: each gets its own header + keyframe, so any viewer can join or
+// resync at any moment without disturbing the others.
+function startRecorder(v) {
+  const hasAudio = stream.getAudioTracks().length > 0;
+  const mime = pickMime(hasAudio);
+  if (!mime) return console.error('MediaRecorder is not available in this browser');
+
+  const epoch = v.epoch;
+  const recorder = new MediaRecorder(stream, {
+    mimeType: mime,
+    videoBitsPerSecond: preset().relay,
+    audioBitsPerSecond: hasAudio ? 128_000 : undefined,
+  });
+  v.recorder = recorder;
+
+  recorder.ondataavailable = (e) => {
+    if (!e.data.size || v.recorder !== recorder) return;
+    v.queue = v.queue.then(async () => {
+      if (v.recorder !== recorder) return;
+      const body = await e.data.arrayBuffer();
+      const frame = new Uint8Array(WC_FRAME.header + body.byteLength);
+      const dv = new DataView(frame.buffer);
+      dv.setUint32(0, v.num);
+      frame[4] = epoch;
+      frame[5] = 0; // flags: plain byte stream
+      frame.set(new Uint8Array(body), WC_FRAME.header);
+      sig.sendBinary(frame);
+    });
+  };
+
+  sig.send({ t: 'relay-meta', viewerId: v.id, epoch, meta: { kind: 'recorder', mime } });
+  recorder.start(100);
+}
+
+function stopRelay(v) {
+  if (!v.recorder) return;
+  const recorder = v.recorder;
+  v.recorder = null;
+  try {
+    if (recorder.state !== 'inactive') recorder.stop();
+  } catch {
+    /* already stopped */
+  }
+}
+
+// ---------------------------------------------------------------- UI list
+function renderViewers() {
+  el.viewersEmpty.hidden = viewers.size > 0;
+  el.viewers.replaceChildren();
+  for (const v of viewers.values()) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.dataset.id = v.id;
+    const name = document.createElement('span');
+    name.className = 'row-name';
+    name.textContent = `Viewer ${v.id.slice(1)}`;
+    const badge = document.createElement('span');
+    const info = document.createElement('span');
+    info.className = 'row-info';
+    badge.className = 'pill off';
+    badge.textContent = 'negotiating...';
+    if (v.mode === 'relay') {
+      const path = v.fast ? PATH.relayFast : PATH.relayTcp;
+      badge.className = `pill ${path.kind}`;
+      badge.textContent = path.label;
+    } else if (v.path) {
+      badge.className = `pill ${v.path.kind}`;
+      badge.textContent = v.path.label;
+      info.textContent = [v.path.rtt != null ? `${v.path.rtt} ms` : '', v.bitrate ? formatMbps(v.bitrate) : ''].filter(Boolean).join(' · ');
+    }
+    row.append(name, badge, info);
+    el.viewers.append(row);
+  }
+}
+
+// Poll connection stats for the viewer list (path type, rtt, bitrate).
+setInterval(async () => {
+  let changed = false;
+  for (const v of viewers.values()) {
+    if (!v.pc || v.mode !== 'webrtc' || v.pc.connectionState !== 'connected') continue;
+    try {
+      v.path = await describePath(v.pc);
+      const stats = await v.pc.getStats();
+      let bytes = 0;
+      stats.forEach((r) => {
+        if (r.type === 'outbound-rtp') bytes += r.bytesSent || 0;
+      });
+      const now = performance.now();
+      if (v.last) v.bitrate = ((bytes - v.last.bytes) * 8) / ((now - v.last.t) / 1000);
+      v.last = { bytes, t: now };
+      changed = true;
+    } catch {
+      /* connection closing */
+    }
+  }
+  if (changed) renderViewers();
+}, 2000);
+
+// -------------------------------------------------------------------- boot
+setPill(el.status, 'Not broadcasting', 'off');
+loadConfig()
+  .then((c) => {
+    config = c;
+    updateShareLinks();
+  })
+  .catch((err) => showError(err.message));

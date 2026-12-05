@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - 2026-12-05
+
+First release of the rewritten LocalScreenCast.
+
+### Added
+- Three-tier connection like RustDesk: direct WebRTC, TURN relay over one UDP port, automatic TCP relay over the HTTPS port. The viewer shows which path is in use.
+- Fast TCP relay: WebCodecs encode/decode, frame dropping and adaptive bitrate so a slow link stays live; MediaRecorder relay as a compatibility fallback.
+- Port check page (`/check.html`) and startup self-check, with copy-paste firewall commands.
+- Automatic self-signed certificate (mkcert `key.pem`/`cert.pem` still supported).
+- Quality presets, random room codes, viewer list with per-viewer connection path, automatic reconnect of broadcaster and viewers.
+- Protocol tests and an automated release workflow.
+
+### Fixed
+- Viewer ICE candidates were never sent, which is why UDP 49152-65535 had to be open on the broadcaster.
+- TURN advertised `0.0.0.0` as its relay address; credentials were hard-coded in the page.
+- Anyone could take over an existing room as broadcaster; viewers could be registered twice after a reconnect.
+
+### Changed
+- One server entry point (`server/`) replaces `server.js`, `index-coturn.js`, `index-nodeturn.js` and `turn-server.js`.
+- Dropped the bundled coturn binaries; `extras/turnserver.conf.example` shows how to use standalone coturn.

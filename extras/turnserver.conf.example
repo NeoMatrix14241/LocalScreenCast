@@ -1,0 +1,15 @@
+# Optional: use coturn instead of the built-in Node TURN helper (set DISABLE_TURN=1 for the app).
+# coturn adds TURN over TCP/TLS (port 443/5349), which node-turn cannot do.
+# Replace 192.168.1.10 with this PC's LAN IP and pick your own secret.
+
+listening-port=3478
+listening-ip=192.168.1.10
+relay-ip=192.168.1.10
+min-port=49160
+max-port=49259
+realm=localscreencast
+lt-cred-mech
+user=lsc:change-me-to-a-long-random-string
+fingerprint
+no-multicast-peers
+no-cli

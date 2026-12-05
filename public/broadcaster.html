@@ -1,66 +1,63 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Screen Mirror - Broadcaster (PC1)</title>
-    <link rel="stylesheet" type="text/css" href="css/style_broadcaster.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Share a screen · LocalScreenCast</title>
+  <link rel="stylesheet" href="css/app.css">
 </head>
-
 <body>
-    <div class="container">
-        <h1>📺 Screen Mirror</h1>
-        <p class="subtitle">PC1 - Broadcaster</p>
-
-        <div id="status" class="status disconnected">
-            <span id="statusText">Not connected</span>
-        </div>
-
-        <div class="info-box">
-            <strong>ℹ️ Instructions:</strong><br>
-            1. Enter a Room ID or generate one<br>
-            2. Click "Start Broadcasting" to share your screen<br>
-            3. Grant browser permissions for screen & audio capture<br>
-            4. Share the link or Room ID with another PC<br>
-            5. They'll see your screen in real-time with audio
-        </div>
-
-        <div class="input-group">
-            <label for="roomId">Room ID (share with viewer)</label>
-            <input type="text" id="roomId" placeholder="e.g., room123" value="">
-        </div>
-
-        <div class="button-group">
-            <button id="startBtn" class="btn-primary">Start Broadcasting</button>
-            <button id="stopBtn" class="btn-primary" disabled>Stop Broadcasting</button>
-        </div>
-
-        <div
-            style="margin-top: 20px; padding: 15px; background: #f5f5f5; border-radius: 8px; border: 2px solid #e0e0e0;">
-            <h3 style="margin-bottom: 10px; color: #333; font-size: 14px;">📹 Local Preview</h3>
-            <video id="localPreview" autoplay playsinline muted
-                style="width: 100%; max-height: 300px; background: #000; border-radius: 6px; display: none;"></video>
-            <div id="previewPlaceholder"
-                style="width: 100%; height: 200px; background: #000; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: #666; font-size: 13px;">
-                Your screen will appear here after clicking "Start Broadcasting"
-            </div>
-        </div>
-
-        <div class="link-section">
-            <h4>Share this link with viewers:</h4>
-            <div class="link-display" id="shareLink">
-                Waiting for broadcast to start...
-            </div>
-        </div>
-
-        <div class="viewers-list" id="viewersList" style="display: none;">
-            <h3>Connected Viewers</h3>
-            <div id="viewersContainer"></div>
-        </div>
+  <main class="page">
+    <div class="brand">
+      <a class="brand-mark" href="./" title="Home">📺</a>
+      <div>
+        <h1>Share my screen</h1>
+        <p class="muted">Broadcaster</p>
+      </div>
+      <span id="status" class="pill off">Not broadcasting</span>
     </div>
 
-    <script src="js/broadcaster.js"></script>
-</body>
+    <section class="card">
+      <div class="field-row">
+        <div>
+          <label for="roomId">Room code</label>
+          <input type="text" id="roomId" autocomplete="off" spellcheck="false">
+        </div>
+        <div>
+          <label for="quality">Quality</label>
+          <select id="quality"></select>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="startBtn" class="primary">Start sharing</button>
+        <button id="stopBtn" class="danger" disabled>Stop</button>
+      </div>
+      <p id="error" class="error" hidden></p>
+    </section>
 
+    <section class="card">
+      <h2>Preview</h2>
+      <div class="preview">
+        <video id="preview" autoplay playsinline muted hidden></video>
+        <p id="previewPlaceholder" class="placeholder">Your shared screen appears here after you click “Start sharing”.</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Link for viewers</h2>
+      <div class="link-box">
+        <div id="shareLink" class="link">Loading…</div>
+        <button id="copyBtn">Copy link</button>
+      </div>
+      <p id="altLinks" class="muted small note"></p>
+    </section>
+
+    <section class="card">
+      <h2>Viewers</h2>
+      <p id="viewersEmpty" class="muted small">Nobody is watching yet.</p>
+      <div id="viewers" class="rows"></div>
+    </section>
+  </main>
+  <script type="module" src="js/broadcaster.js"></script>
+</body>
 </html>

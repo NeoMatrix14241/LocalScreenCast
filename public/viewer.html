@@ -1,57 +1,47 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Screen Mirror - Viewer (PC2)</title>
-    <link rel="stylesheet" type="text/css" href="css/style_viewer.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Watch · LocalScreenCast</title>
+  <link rel="stylesheet" href="css/app.css">
 </head>
-<body>
-    <div class="header">
-        <div class="header-left">
-            <h2>📺 Screen Mirror - Viewer</h2>
-        </div>
-        <div class="header-right">
-            <div id="statusBadge" class="status disconnected">
-                <span id="statusText">Not connected</span>
-            </div>
-            <button id="changeRoomBtn" class="header-btn">Change Room</button>
-        </div>
-    </div>
+<body class="viewer">
+  <header class="bar">
+    <a href="./" title="Home">📺</a>
+    <strong>LocalScreenCast</strong>
+    <span id="status" class="pill off">Not connected</span>
+    <span id="path" class="pill off" hidden></span>
+    <span id="stats" class="stats"></span>
+    <span class="spacer"></span>
+    <button id="soundBtn" class="primary" hidden>🔊 Enable sound</button>
+    <button id="directBtn" hidden>Try direct again</button>
+    <button id="fullBtn" title="Fullscreen (double-click the video)">Fullscreen</button>
+    <button id="changeBtn">Change room</button>
+  </header>
 
-    <div class="video-container">
-        <video id="remoteVideo" autoplay playsinline style="cursor: default;"></video>
-        <div class="video-controls">
-            <button class="control-btn" id="fullscreenBtn" title="Fullscreen">⛶</button>
-        </div>
-        <div id="loadingScreen" class="loading-screen">
-            <div class="loading-icon">📺</div>
-            <div class="loading-text">Waiting for broadcast...</div>
-            <div class="loading-subtext" id="loadingSubtext">Connecting to room...</div>
-        </div>
+  <div id="stage" class="stage">
+    <video id="remoteVideo" autoplay playsinline></video>
+    <canvas id="wcCanvas" hidden></canvas>
+    <div id="loading" class="overlay">
+      <div class="spinner"></div>
+      <div id="loadingTitle" class="title">Loading…</div>
+      <div id="loadingText" class="muted"></div>
     </div>
+  </div>
 
-    <div class="bottom-controls">
-        <button id="disconnectBtn" class="header-btn" style="background: #ff6b6b;">Disconnect</button>
-        <span style="color: #666; font-size: 12px;" id="connectionInfo">Connecting...</span>
+  <div id="modal" class="modal" hidden>
+    <div class="card">
+      <h2>Watch a screen</h2>
+      <div>
+        <label for="roomInput">Room code</label>
+        <input type="text" id="roomInput" autocomplete="off" spellcheck="false" placeholder="e.g. k7m2xq">
+      </div>
+      <p id="modalError" class="error" hidden></p>
+      <button id="connectBtn" class="primary">Connect</button>
     </div>
+  </div>
 
-    <!-- Room Input Modal -->
-    <div id="inputModal" class="input-modal">
-        <div class="modal-content">
-            <h3>Connect to Broadcaster</h3>
-            <p>Enter the Room ID from the broadcaster (PC1):</p>
-            <div class="input-group">
-                <label for="roomIdInput">Room ID</label>
-                <input type="text" id="roomIdInput" placeholder="e.g., room123" autofocus>
-            </div>
-            <div class="button-group">
-                <button id="connectBtn" class="btn-primary">Connect</button>
-                <button id="cancelBtn" class="btn-secondary">Cancel</button>
-            </div>
-        </div>
-    </div>
-
-    <script src="js/viewer.js"></script>
+  <script type="module" src="js/viewer.js"></script>
 </body>
 </html>

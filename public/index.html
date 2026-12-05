@@ -1,51 +1,43 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Screen Mirror - Home</title>
-    <link rel="stylesheet" type="text/css" href="css/style_index.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LocalScreenCast</title>
+  <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
-    <div class="container">
-        <div class="header">
-            <h1>📺 Screen Mirror</h1>
-            <p>Share your screen over LAN with audio</p>
-        </div>
-
-        <div class="content">
-            <div class="role-selector">
-                <a href="broadcaster.html" class="role-card broadcaster">
-                    <div class="role-icon">📱</div>
-                    <div class="role-title">PC1 - Broadcaster</div>
-                    <div class="role-description">
-                        Start sharing your screen with audio
-                    </div>
-                </a>
-
-                <a href="viewer.html" class="role-card viewer">
-                    <div class="role-icon">🖥️</div>
-                    <div class="role-title">PC2 - Viewer</div>
-                    <div class="role-description">
-                        Watch the shared screen in real-time
-                    </div>
-                </a>
-            </div>
-
-            <div class="features">
-                <h3>✨ Features</h3>
-                <ul>
-                    <li>Real-time screen sharing</li>
-                    <li>Crystal clear audio</li>
-                    <li>Low latency streaming</li>
-                    <li>Works over LAN/WiFi</li>
-                    <li>Browser-based</li>
-                    <li>No installation needed</li>
-                    <li>Easy room-based pairing</li>
-                    <li>Multiple viewers supported</li>
-                </ul>
-            </div>
-        </div>
+  <main class="page">
+    <div class="brand">
+      <div class="brand-mark">📺</div>
+      <div>
+        <h1>LocalScreenCast</h1>
+        <p class="muted">Share a screen with sound to any browser on your network.</p>
+      </div>
     </div>
+
+    <div class="roles">
+      <a class="role" href="broadcaster.html">
+        <span class="icon">🖥️</span>
+        <strong>Share my screen</strong>
+        <span class="muted small">Pick a screen, window or tab and get a link to send.</span>
+      </a>
+      <a class="role" href="viewer.html">
+        <span class="icon">👀</span>
+        <strong>Watch a screen</strong>
+        <span class="muted small">Open a shared link, or enter the room code.</span>
+      </a>
+    </div>
+
+    <section class="card">
+      <h2>How it connects</h2>
+      <ol class="steps">
+        <li><div><strong>Direct.</strong> <span class="muted">The two browsers talk to each other (WebRTC). Lowest latency.</span></div></li>
+        <li><div><strong>TURN relay.</strong> <span class="muted">If a direct path is blocked, the server relays the UDP stream through one fixed port.</span></div></li>
+        <li><div><strong>TCP relay.</strong> <span class="muted">If UDP is blocked entirely, the stream goes through the same HTTPS connection as this page. Works wherever this page loads.</span></div></li>
+      </ol>
+      <p class="muted small note">The viewer picks the best one automatically and shows which it is using. <a class="link-inline" href="check.html">Check the ports</a> from another PC.</p>
+    </section>
+  </main>
 </body>
 </html>

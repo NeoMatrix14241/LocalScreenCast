@@ -1,196 +1,196 @@
-# Screen Mirror - PC-to-PC Sharing over LAN
+# LocalScreenCast
 
-A simple, browser-based screen sharing solution that allows one PC to stream its screen and audio to another PC over a local network. Works exactly like Teams screen sharing (without the remote control).
+Share a screen (with sound) from one browser to any other browser on your network.
+Nothing to install on the sharing or viewing PCs, and **no firewall rules on them**.
 
-<img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/7e163620-7e38-4378-9309-bc71edf9353f" />
-<img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/7f8984b3-1fae-4078-890c-b3264519ecc1" />
+It connects the way RustDesk does: one small server both sides can reach, a direct
+connection when the network allows it, and an automatic relay through the server when it doesn't.
 
-## Requirements
-
-- **Node.js** (v24 LTS) - [Download](https://nodejs.org/)
-- **mkcert** - [Download](https://github.com/FiloSottile/mkcert)
-- **Modern browser** on both PCs (Chrome, Edge, Firefox, Brave Tested)
-- **Same local network** (LAN/WLAN)
-
-## Building
-```bash
-# With coturn precompiled windows binary (recommended):
-npm run build:coturn
-
-# With Node-Turn (Node.js library):
-npm run build:nodejs
-
-# Build both with Coturn and Node-Turn
-npm run build:nodeturn && npm run build:coturn
 ```
-The build will generate here:
-/dist/LocalScreenCast.exe
-
-## Installation & Setup
-
-### Step 1: Clone Repository
-```bash
-git clone https://github.com/NeoMatrix14241/LocalScreenCast.git
-cd LocalScreenCast
+ Broadcaster ──outbound only──▶  SERVER PC  ◀──outbound only── Viewer
+     │             TCP 3000 (HTTPS + WSS)   UDP 3478 (optional)    │
+     └─────────────── 1. direct WebRTC (LAN / NAT traversal) ──────┘
+     └─────────────── 2. TURN relay over UDP 3478 via the server ──┘
+     └─────────────── 3. TCP relay over the HTTPS port via the server (fast, frame-dropping)
 ```
 
-### Setp 2: Create local certificate
-``` bash
-mkcert -install
-mkcert -key-file key.pem -cert-file cert.pem <Your IPv4> localhost
-```
+The viewer tries 1, then 2, and switches to 3 on its own if nothing connects within 8 seconds
+(or the link drops). The header bar shows which path is in use: **Direct (LAN)**,
+**Direct (NAT traversal)**, **TURN relay (UDP)** or **TCP relay (compatibility)**.
 
-### Step 3: Firewall Configuration (For Broadcaster - No need to unblock for server)
-Open the UDP port range (**49152–65535**) to allow streaming.
+## Quick start
 
-#### Windows (Run Command Prompt as Administrator)
+1. Install [Node.js](https://nodejs.org/) 18 or newer on the **server PC**.
+2. In this folder run:
+
+   ```bash
+   npm install
+   npm start
+   ```
+3. On first start the server creates a certificate for `localhost` and every LAN IP of this PC.
+   It prints the URLs, for example `https://192.168.1.50:3000/broadcaster.html`.
+4. Sharing PC: open the broadcaster page, click **Start sharing**, pick a screen/window/tab
+   (tick *Share audio* in the browser dialog), copy the link.
+5. Viewing PC: open the link. Done.
+
+The server can run on the sharing PC, the viewing PC or any third machine.
+
+### Ports
+
+| Where | What | Needed? |
+|---|---|---|
+| Server PC | **TCP 3000** (HTTPS page + WebSocket signaling + TCP media relay) | Yes, this is the only required port |
+| Server PC | UDP 3478 (STUN/TURN) | Optional; improves the UDP fallback |
+| Broadcaster PC | nothing | Outbound connections only |
+| Viewer PC | nothing | Outbound connections only |
+
+The old setup asked you to open UDP 49152–65535 on the broadcaster. That is no longer needed (see
+"What was wrong" below). On Windows, allow `node.exe` on *private networks* the first time the
+firewall asks; that is the whole firewall setup.
+
 ```cmd
-netsh advfirewall firewall add rule name="Allow UDP 49152-65535" dir=in action=allow protocol=UDP localport=49152-65535
+:: Windows, once, on the server PC (run as Administrator) - equivalent to the prompt
+netsh advfirewall firewall add rule name="LocalScreenCast" dir=in action=allow protocol=TCP localport=3000
+netsh advfirewall firewall add rule name="LocalScreenCast TURN" dir=in action=allow protocol=UDP localport=3478
 ```
 
-#### Linux (Ubuntu / Debian)
-```bash
-sudo ufw allow 49152:65535/udp
-```
+### Check the ports
 
-#### Linux (CentOS / RHEL)
-```bash
-sudo firewall-cmd --add-port=49152-65535/udp --permanent
-sudo firewall-cmd --reload
-```
+When the server starts it prints a line like `Test the ports from ANOTHER PC: https://192.168.1.50:3000/check.html`.
+Open that page on a different PC. It tests TCP 3000 (page and WebSocket) and UDP 3478 (STUN and TURN) from that PC's side
+and, if something is blocked, shows the exact `netsh` / `ufw` command to run on the server PC.
 
-#### General Linux (iptables)
-```bash
-sudo iptables -A INPUT -p udp --dport 49152:65535 -j ACCEPT
-```
+The server also self-checks at startup that it is really listening (for example that another program is not already
+using UDP 3478; if so the UDP helper is switched off automatically and the TCP relay carries the stream). A self-check
+cannot see the firewall, because a PC's traffic to itself never goes through it, so use the check page for that.
 
-### Step 4: Install Dependencies
-```bash
-npm install
-```
+### Certificate warning
 
-### Step 5: Start the Server
+Screen capture only works on `https://`. The auto-generated certificate is self-signed, so each
+browser shows a one-time warning: **Advanced, then Proceed**. To remove the warning for good, run
+[mkcert](https://github.com/FiloSottile/mkcert) and put `key.pem` and `cert.pem` next to `package.json`
+(they are used automatically instead of the generated ones):
 
 ```bash
-# With coturn precompiled windows binary (recommended):
-npm run start:coturn
-
-# With Node-Turn (Node.js library):
-npm run start:nodejs
+mkcert -install
+mkcert -key-file key.pem -cert-file cert.pem 192.168.1.50 localhost
 ```
 
-## Usage
+Viewer PCs must trust the mkcert root CA too, or they will see the same one-time warning.
 
-#### Note: You can deploy this on a separate server within the LAN, it will still work if you are in the same network.
+## Configuration (environment variables)
 
-            +---------------------------------+
-            |           SERVER PC             |
-            |  +---------------------------+  |
-            |  |  Screen Sharing Service   |  |
-            |  |        (Signaling)        |  |
-            |  +-------------+-------------+  |
-            |                |                |
-            |  +-------------+-------------+  |
-            |  |        TURN Server        |  |
-            |  |          (Relay)          |  |
-            |  +-------------+-------------+  |
-            +-------^-----------------^-------+
-                    | (1)             | (1)
-         (1) Signaling       (1) Signaling
-                    |                 |
-    +---------------+-------+ +-------+---------------+
-    |    Broadcasting PC    | |       Viewer PC       |
-    | (Sends Video Stream)  | | (Receives Video Stream) |
-    +---------------+-------+ +-------+---------------+
-                    |                 |
-                    +------>(2)------>+
-                       Direct P2P? 
-                    |                 |
-                    +------>(3)------>+
-                      Relay via Local
-                        TURN Server
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | `3000` | HTTPS/WSS port |
+| `TURN_PORT` | `3478` | STUN/TURN UDP port |
+| `TURN_MIN_PORT` / `TURN_MAX_PORT` | `49160` / `49259` | Relay sockets (only used on the server PC) |
+| `DISABLE_TURN` | unset | `1` turns off the UDP helper; direct + TCP relay still work |
+| `PUBLIC_HOST` | auto | Hostname/IP viewers should use, if the server sits behind NAT or a DNS name |
+| `ICE_TIMEOUT_MS` | `8000` | How long a viewer waits for UDP before switching to the TCP relay |
+| `MAX_VIEWERS` | `20` | Viewers per room |
+| `MAX_RELAY_VIEWERS` | `6` | Viewers per room allowed on the TCP relay |
+| `WC_BACKLOG_KB` | `512` | Fast relay: queued data per viewer before frames are dropped (lower = less delay, more skipped frames) |
 
-    If P2P Failed and can't reach the other PC through LAN,
-    a local TURN Server will be used to forward stream via UDP.
+Example: `PORT=8443 npm start` (PowerShell: `$env:PORT=8443; npm start`).
 
-### PC1 (Broadcaster) - Sharing Screen
+### URL switches (for testing and support)
 
-1. Allow dynamic UDP Port range: 49152-65535 in your firewall (Refer to Installation & Setup)
-2. On PC1, open browser and go to: `http://<IPv4>:3000/broadcaster.html`
-3. You'll see a random Room ID generated (e.g., `room-abc123def`)
-4. Click **"Start Broadcasting"**
-5. Grant browser permissions for:
-   - Screen capture
-   - Audio capture (microphone)
-6. Share the Room ID or link with PC2
+Add to the viewer **and** broadcaster URL: `?ice=relay` forces the TURN path.
+Add to the viewer URL: `&mode=relay` forces the TCP relay, and `&wc=0` makes it use the compatibility relay.
 
-### PC2 (Viewer) - Watching Screen
+## How the TCP relay works
 
-1. On PC2, open browser and go to: `http://<IPv4>:3000/viewer.html`
-2. Enter the Room ID from PC1
-3. Click **"Connect"**
-4. You'll see PC1's screen and hear the audio in real-time
+The TCP relay has two modes; the viewer header says which one is active.
 
-## Accessing from Another PC on Network
+**TCP relay (fast)** is the default, and works like RustDesk's relay. The broadcaster encodes the screen
+once with a low-latency WebCodecs encoder (VP8, falling back to VP9/H.264), shares that single encode with
+every relay viewer, and sends each frame as its own message through the existing WebSocket. The viewer decodes
+with WebCodecs and paints the newest frame straight to a canvas, with no video buffering at all. Because TCP
+cannot drop packets, a slow link would otherwise build a growing queue, so the stream is kept live instead:
 
-If server is on PC at IP `192.168.1.100`:
+- the broadcaster drops raw frames before encoding when its upload is backed up, and lowers bitrate and frame
+  rate (down to about 0.4 Mbps / 15 fps), then raises them again when the link recovers;
+- the server drops frames for any single viewer whose connection is behind and asks the broadcaster for a
+  keyframe, so one slow viewer never delays the others;
+- the viewer asks for a keyframe itself if its decoder falls behind.
 
-**PC1 (Broadcaster):**
-```
-http://192.168.1.100:3000/broadcaster.html
-```
+Needs Chrome or Edge on the **broadcasting** PC and a browser with WebCodecs on the viewer (Chrome, Edge,
+recent Firefox, recent Safari). Audio is Opus, played through Web Audio; click **Enable sound** if the browser
+blocks it.
 
-**PC2 (Viewer):**
-```
-http://192.168.1.100:3000/viewer.html
-```
+**TCP relay (compatibility)** is used automatically when either side lacks WebCodecs (for example a Firefox
+broadcaster). The broadcaster records one WebM stream per viewer with `MediaRecorder` and the viewer plays it
+with Media Source Extensions. It works almost everywhere but has more latency, because the recorder and the
+player both buffer, and it cannot drop frames. `MAX_RELAY_VIEWERS` limits it because each viewer costs one
+extra encode.
 
-Find your PC's IP:
-- **Windows (PowerShell):** `ipconfig` → Look for IPv4 Address
-- **Mac/Linux (Terminal):** `ifconfig` or `hostname -I`
+Force a mode with `&wc=0` on the viewer URL (compatibility relay) for testing.
+
+## What was wrong with the original (and what changed)
+
+- **Viewer ICE candidates were never delivered.** `viewer.js` assigned `onicecandidate` twice; the second
+  assignment (logging only) replaced the one that sent candidates, and the first one omitted `viewerId`
+  anyway. The broadcaster could only discover the viewer by receiving unsolicited UDP from it, which is
+  why the whole 49152–65535 range had to be open on the broadcaster. Candidates now flow both ways.
+- **TURN advertised `0.0.0.0` as its relay address**, so relayed connections could not work. It now
+  listens on each LAN IP and hands out the real address, with a small relay range that never needs to be
+  reachable from outside the server PC.
+- **No STUN, hard-coded `username/password123` in the page.** STUN is served by the same helper; TURN
+  credentials are random per run and fetched from `/api/config`.
+- **No fallback when UDP is blocked.** Added the TCP relay (tier 3) and automatic switching.
+- Smaller fixes: the server never set the viewer id it used on disconnect; a viewer could be joined twice
+  after an automatic reconnect; anyone could join an existing room as broadcaster (now protected by a
+  per-session secret); the video bitrate cap was 100 Mbps (the comment said 5); stats timers leaked per
+  connection; `COEP: require-corp` header removed; the README referenced scripts that did not exist.
+- Broadcasters can reload or reconnect and viewers pick up automatically; the share link uses the LAN IP
+  even if you opened the broadcaster page via `localhost`; room codes are random; quality presets.
+- Certificates: no more Windows-only `.bat`/`mkcert.exe` dependency.
+- Removed: bundled coturn Windows/Cygwin binaries (about 20 MB, three copies of OpenSSL), `index-coturn.js`,
+  `index-nodeturn.js`, `turn-server.js`, and the dependencies `cors`, `werift`, `concurrently`, `cpx`.
+  `extras/turnserver.conf.example` shows how to use a standalone coturn instead if you need TURN over TCP/TLS.
 
 ## Troubleshooting
 
-### Can't connect from another PC
-- Ensure both PCs are on same network (WiFi/LAN)
-- Check firewall isn't blocking UDP Port 49152-65535, create new rule then allow UDP 49152-65535 Ports
+- **"Screen capture needs HTTPS"**: open the `https://` URL, not `http://`.
+- **Viewer says "TCP relay" on the same LAN**: UDP between the two PCs is blocked (guest Wi-Fi, client
+  isolation, VPN adapters). That is expected and works fine; if you want direct, disable client isolation.
+- **Viewer stuck on "Waiting for the broadcaster"**: the room code differs, or the broadcaster has not
+  clicked Start yet. It connects automatically when sharing starts.
+- **No sound**: browsers block unmuted autoplay; click **Enable sound**. On the sharing side, choose a
+  *tab* or *entire screen* and tick *Share audio* (Windows/Chromium only; macOS shares tab audio only).
+- **Wrong IP in the link**: set `PUBLIC_HOST=<ip or name>`.
+- **Port in use**: another instance is running, or set a different `PORT`.
 
-### No audio
-- Grant microphone permission in browser
-- Check browser audio permissions in settings
-- Ensure speakers/headphones are connected on viewer PC
+## Releases
 
-### Screen won't share
-- Grant screen capture permission when prompted
-- Close other screen-sharing apps that might conflict
-- Allow UDP Port range 49152-65535
+Releases are automatic. Every push to `main` runs the tests, and if the `version` in `package.json` has no
+GitHub Release yet, the **Release** workflow builds a Windows `.exe`, a Linux binary and a source zip, and
+publishes them as `v<version>` with checksums and the matching `CHANGELOG.md` section as release notes.
 
-### Laggy/Stuttering
-- Check network connection quality
-- Reduce other network usage
-- Broadcaster and viewer should be on same WiFi/LAN
+To ship a new version:
 
-## Security Notes
+1. Bump the version: `npm version patch --no-git-tag-version` (or `minor` / `major`).
+2. Add a `## [x.y.z] - date` section to `CHANGELOG.md`.
+3. Commit and push to `main`.
 
-⚠️ This solution is designed for **local networks only**. For internet use:
-- Add authentication/PIN system
-- Use proper HTTPS/WSS (encrypted)
-- Add Cloud-based TURN servers for better NAT traversal
-- Consider VPN tunnel
+Pushes that don't change the version only run the tests. Other branches and pull requests run the **CI**
+workflow (tests only). The first release is `v0.1.0`. In the repository settings, make sure
+*Actions → General → Workflow permissions* is set to **Read and write** (or leave the default if the workflow
+already has `contents: write`, which it declares itself).
+
+## Development
+
+```bash
+npm test        # protocol tests for the signaling/relay server (no browser needed)
+npm run dev     # restart on file changes
+npm run build   # package a Windows .exe into dist/ (uses @yao-pkg/pkg, Node 22)
+```
+
+Security note: this is designed for trusted local networks. Anyone who can open the page can watch
+any room whose code they know; room codes are random but there is no password. Do not expose the
+port to the internet without adding authentication.
 
 ## License
 
-MIT License - Free to use and modify (Need help please, too many bugs, not a dev/programmer)
-
-## Support
-
-For issues or questions:
-1. Check the Troubleshooting section above
-2. Verify both PCs are on same network
-3. Try restarting the server
-4. Clear browser cache and cookies
-
----
-
-**Made for simple, easy screen sharing over local networks.** 🚀
-
+MIT

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Port check · LocalScreenCast</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <main class="page">
+    <div class="brand">
+      <a class="brand-mark" href="./" title="Home">📺</a>
+      <div>
+        <h1>Port check</h1>
+        <p class="muted">Tests the server from <strong>this</strong> device's point of view.</p>
+      </div>
+    </div>
+
+    <p id="localWarn" class="error" hidden>
+      You opened this page on the server PC itself, so its firewall is not really tested. Open this page from
+      <strong>another PC</strong> on the network.
+    </p>
+
+    <section class="card">
+      <h2>Results</h2>
+      <div id="results" class="rows"></div>
+      <div class="actions">
+        <button id="runBtn" class="primary">Run again</button>
+      </div>
+    </section>
+
+    <section id="verdictCard" class="card" hidden>
+      <h2 id="verdictTitle"></h2>
+      <p id="verdictText" class="muted"></p>
+      <div id="fixes"></div>
+    </section>
+  </main>
+  <script type="module" src="js/check.js"></script>
+</body>
+</html>
