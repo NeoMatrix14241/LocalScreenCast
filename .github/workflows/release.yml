@@ -1,7 +1,8 @@
 name: Release
 
 # Fully automatic: every push to main runs the tests, and if the version in package.json has no
-# release yet, builds the executables and publishes it as a GitHub Release tagged v<version>.
+# release yet, builds each executable on its own OS, smoke-tests it, and publishes a GitHub Release
+# tagged v<version>.
 # To ship a new version: bump "version" in package.json (and add a CHANGELOG entry), push to main.
 
 on:
@@ -28,14 +29,15 @@ jobs:
       - run: npm ci
       - run: npm test
 
-  release:
-    needs: test
+  version:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      publish: ${{ steps.ver.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
-
       - name: Read version and check for an existing release
         id: ver
         run: |
@@ -51,39 +53,90 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
 
+  # Each binary is built on the OS it targets. Cross-compiling Windows from Linux produced V8
+  # bytecode that Windows rejects at startup, so --no-bytecode is used as well.
+  build:
+    needs: [test, version]
+    if: needs.version.outputs.publish == 'true'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: windows-latest
+            target: node22-win-x64
+            file: LocalScreenCast-win-x64.exe
+          - os: ubuntu-latest
+            target: node22-linux-x64
+            file: LocalScreenCast-linux-x64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        if: steps.ver.outputs.publish == 'true'
         with:
           node-version: 22
           cache: npm
-
-      - name: Cache pkg base binaries
-        if: steps.ver.outputs.publish == 'true'
-        uses: actions/cache@v4
+      - uses: actions/cache@v4
         with:
           path: ~/.pkg-cache
-          key: pkg-cache-node22-${{ hashFiles('package-lock.json') }}
-
-      - name: Build executables
-        if: steps.ver.outputs.publish == 'true'
+          key: pkg-cache-${{ matrix.target }}-${{ hashFiles('package-lock.json') }}
+      - run: npm ci
+      - name: Build
         run: |
-          npm ci
+          mkdir -p release
+          npx pkg . --targets ${{ matrix.target }} --no-bytecode --public-packages "*" --public --output "release/${{ matrix.file }}"
+
+      - name: Smoke test the binary (must start and serve the app)
+        run: |
+          mkdir smoke
+          cp "release/${{ matrix.file }}" smoke/
+          cd smoke
+          PORT=3999 TURN_PORT=3998 "./${{ matrix.file }}" > server.log 2>&1 &
+          OK=0
+          for i in $(seq 1 30); do
+            if curl -skf https://localhost:3999/api/health | grep -q '"ok":true'; then OK=1; break; fi
+            sleep 1
+          done
+          if [ "$OK" != "1" ]; then echo "Binary did not start:"; cat server.log; exit 1; fi
+          curl -skf https://localhost:3999/viewer.html > /dev/null
+          curl -skf https://localhost:3999/js/viewer.js > /dev/null
+          echo "Smoke test passed"
+          cat server.log
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.file }}
+          path: release/${{ matrix.file }}
+          if-no-files-found: error
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Package source and checksums
+        run: |
           # Stable file names (the version lives in the tag) so update scripts can use
           # https://github.com/<repo>/releases/latest/download/LocalScreenCast-win-x64.exe
-          mkdir -p release
-          npx pkg . --targets node22-win-x64 --output release/LocalScreenCast-win-x64.exe
-          npx pkg . --targets node22-linux-x64 --output release/LocalScreenCast-linux-x64
           git archive --format=zip --prefix=LocalScreenCast/ -o release/LocalScreenCast-source.zip HEAD
-          (cd release && sha256sum * > SHA256SUMS.txt)
+          (cd release && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
       - name: Write release notes
-        if: steps.ver.outputs.publish == 'true'
-        run: bash scripts/release-notes.sh "${{ steps.ver.outputs.version }}" > release-notes.md
+        run: bash scripts/release-notes.sh "${{ needs.version.outputs.version }}" > release-notes.md
 
       - name: Publish release
-        if: steps.ver.outputs.publish == 'true'
         run: |
-          V=${{ steps.ver.outputs.version }}
+          V=${{ needs.version.outputs.version }}
           PRE=""
           case "$V" in *-*) PRE="--prerelease" ;; esac
           gh release create "v$V" release/* \

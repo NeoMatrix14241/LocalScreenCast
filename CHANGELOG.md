@@ -19,6 +19,9 @@ First release of the rewritten LocalScreenCast.
 - TURN advertised `0.0.0.0` as its relay address; credentials were hard-coded in the page.
 - Anyone could take over an existing room as broadcaster; viewers could be registered twice after a reconnect.
 
+### Fixed in release builds
+- Windows executable is now built on a Windows runner without V8 bytecode, and every binary is smoke-tested in CI before publishing (a Linux cross-build crashed at startup on Windows).
+
 ### Changed
 - One server entry point (`server/`) replaces `server.js`, `index-coturn.js`, `index-nodeturn.js` and `turn-server.js`.
 - Dropped the bundled coturn binaries; `extras/turnserver.conf.example` shows how to use standalone coturn.
