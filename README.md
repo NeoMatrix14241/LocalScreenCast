@@ -174,6 +174,11 @@ To ship a new version:
 2. Add a `## [x.y.z] - date` section to `CHANGELOG.md`.
 3. Commit and push to `main`.
 
+Release files have stable names (`LocalScreenCast-win-x64.exe`, `LocalScreenCast-linux-x64`,
+`LocalScreenCast-source.zip`, `SHA256SUMS.txt`), so an update script can always fetch
+`https://github.com/<owner>/<repo>/releases/latest/download/LocalScreenCast-win-x64.exe`, and read the
+latest version from `https://api.github.com/repos/<owner>/<repo>/releases/latest` (`tag_name`).
+
 Pushes that don't change the version only run the tests. Other branches and pull requests run the **CI**
 workflow (tests only). The first release is `v0.1.0`. In the repository settings, make sure
 *Actions → General → Workflow permissions* is set to **Read and write** (or leave the default if the workflow

@@ -68,11 +68,12 @@ jobs:
         if: steps.ver.outputs.publish == 'true'
         run: |
           npm ci
-          V=${{ steps.ver.outputs.version }}
+          # Stable file names (the version lives in the tag) so update scripts can use
+          # https://github.com/<repo>/releases/latest/download/LocalScreenCast-win-x64.exe
           mkdir -p release
-          npx pkg . --targets node22-win-x64 --output "release/LocalScreenCast-v$V-win-x64.exe"
-          npx pkg . --targets node22-linux-x64 --output "release/LocalScreenCast-v$V-linux-x64"
-          git archive --format=zip --prefix=LocalScreenCast/ -o "release/LocalScreenCast-v$V-source.zip" HEAD
+          npx pkg . --targets node22-win-x64 --output release/LocalScreenCast-win-x64.exe
+          npx pkg . --targets node22-linux-x64 --output release/LocalScreenCast-linux-x64
+          git archive --format=zip --prefix=LocalScreenCast/ -o release/LocalScreenCast-source.zip HEAD
           (cd release && sha256sum * > SHA256SUMS.txt)
 
       - name: Write release notes
