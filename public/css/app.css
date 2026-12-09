@@ -109,8 +109,10 @@ body.viewer { display: flex; flex-direction: column; overflow: hidden; }
 .bar .spacer { flex: 1; }
 .bar .stats { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .bar button { padding: 7px 12px; font-size: 13px; }
-.stage { position: relative; flex: 1; min-height: 0; background: #000; display: grid; place-items: center; }
-.stage video, .stage canvas { width: 100%; height: 100%; object-fit: contain; background: #000; }
+/* The picture is positioned to fill the stage and letterboxed with object-fit. It must never size the stage
+   itself, otherwise a 16:9 picture that fits by width can be taller than the space under the header. */
+.stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #000; }
+.stage video, .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
 .overlay {
   position: absolute; inset: 0; display: grid; place-content: center; gap: 8px; text-align: center; padding: 24px;
   background: radial-gradient(circle at 50% 40%, #1a2233, #0b0e14);

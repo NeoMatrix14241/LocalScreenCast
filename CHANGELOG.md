@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.2] - 2026-12-08
+
+### Fixed
+- Viewer video was clipped at the bottom when a 16:9 picture fitted by width and was taller than the space under the header (for example 1920x1080 shared to a 1366x768 window). The picture now always fits inside the stage with black bars.
+
 ## [0.1.1] - 2026-12-06
 
 ### Added

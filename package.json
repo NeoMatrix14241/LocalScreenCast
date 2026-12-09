@@ -1,6 +1,6 @@
 {
   "name": "localscreencast",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Browser-based screen + audio sharing for LAN/Wi-Fi. Direct WebRTC when possible, automatic TCP relay fallback, no firewall rules on the sharing/viewing PCs.",
   "main": "server/index.js",
   "bin": "server/index.js",
